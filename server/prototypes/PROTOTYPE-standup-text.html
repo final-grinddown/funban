@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE · Funban standups as text for an AI agent</title>
+<style>
+  :root { --accent: #3b6fd8; --ink: #1d2433; --muted: #6b7385; --line: #e3e6ee; --bg: #f7f8fb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  .proto { display: inline-block; font-size: 11px; letter-spacing: .08em; background: #fff3cd; color: #7a5b00; padding: 2px 8px; border-radius: 4px; margin-bottom: 10px; }
+  .question { color: var(--muted); max-width: 820px; margin: 0 0 24px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 0; }
+  .tabs button { border: 1px solid var(--line); border-bottom: none; background: #eef0f5; padding: 8px 14px; border-radius: 8px 8px 0 0; cursor: pointer; font: inherit; color: var(--muted); }
+  .tabs button.on { background: #fff; color: var(--ink); font-weight: 600; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 0 8px 8px 8px; padding: 18px 20px; margin-bottom: 18px; }
+  .panel p { margin: 0 0 8px; }
+  .watch { color: var(--muted); font-size: 14px; }
+  .watch b { color: var(--ink); }
+  textarea { width: 100%; min-height: 110px; font: 12px/1.4 ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; margin-bottom: 18px; }
+  .controls h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .controls label { display: block; margin: 2px 0; cursor: pointer; }
+  .controls .hint { color: var(--muted); font-size: 13px; }
+  select, .btn { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .btn { cursor: pointer; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .out-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+  .stats { color: var(--muted); font-size: 14px; }
+  .stats b { color: var(--ink); }
+  pre { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin: 0; white-space: pre-wrap; word-break: break-word; font: 13px/1.55 ui-monospace, Consolas, monospace; max-height: 70vh; overflow: auto; }
+  table.sizes { border-collapse: collapse; font-size: 14px; margin-top: 4px; }
+  table.sizes td { padding: 3px 14px 3px 0; }
+  table.sizes .bar { height: 8px; background: var(--accent); border-radius: 4px; opacity: .75; }
+  .err { color: #b3261e; font-size: 14px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <span class="proto">PROTOTYPE · THROWAWAY</span>
+  <h1>What would an AI agent read from Funban?</h1>
+  <p class="question">
+    <b>Question:</b> if an MCP server gives an agent Funban's standup snapshots as text, which format lets it write a good
+    monthly report, and how big does that text get? There are three options: a <b>full board for every standup</b>,
+    <b>only the changes since the previous standup</b>, or <b>one timeline per note</b>. Pick a scenario, try the options,
+    then use <i>Copy</i> and paste the text into Claude with “write a monthly report from this” to see which one works best.
+    Everything runs in this page. Pasted data never leaves your browser.
+  </p>
+
+  <div class="tabs" id="tabs"></div>
+  <div class="panel" id="scenario"></div>
+
+  <div class="controls">
+    <div>
+      <h3>Format</h3>
+      <label><input type="radio" name="fmt" value="standup"> One standup:
+        <select id="oneSnap"></select></label>
+      <label><input type="radio" name="fmt" value="full"> Every standup, full board</label>
+      <label><input type="radio" name="fmt" value="changes"> Changes since the previous standup</label>
+      <label><input type="radio" name="fmt" value="timelines"> Timeline per note</label>
+      <label><input type="radio" name="fmt" value="json"> <b>Cleaned-up JSON</b> (chosen format)</label>
+      <div class="row" style="margin-top:8px">
+        <span class="hint">Range</span>
+        <select id="from"></select> → <select id="to"></select>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <span class="hint">Person (JSON only)</span>
+        <select id="who"></select>
+      </div>
+    </div>
+    <div>
+      <h3>Include</h3>
+      <label><input type="checkbox" id="optLegend"> Explanation for the agent (what columns, tags, marks mean)</label>
+      <label><input type="checkbox" id="optMarks"> Personal marks (🌴 vacation, ⭐, ⚫ …)</label>
+      <label><input type="checkbox" id="optAges"> When each note was created</label>
+      <label><input type="checkbox" id="optPriority"> Priority changes (a note moved to the top of its column)</label>
+      <label><input type="checkbox" id="optQuiet"> Group people with no changes into one line</label>
+    </div>
+  </div>
+
+  <div class="out-head">
+    <div class="stats" id="stats"></div>
+    <button class="btn primary" id="copy">Copy text</button>
+  </div>
+  <pre id="out"></pre>
+
+  <div class="panel" style="margin-top:18px; border-radius:8px">
+    <p><b>Size of each format for the selected range</b> <span class="watch">(≈ tokens, estimated as characters ÷ 4)</span></p>
+    <table class="sizes" id="sizes"></table>
+  </div>
+</main>
+
+<script>
+/* =====================================================================
+ * PURE MODULE: snapshot entries in, text out. No DOM in here.
+ * This is the part to move into the server (Rust) if the format works.
+ * Input entries have the same shape as GET /history: { id, label, created_at, version, snapshot }
+ * ===================================================================== */
+const StandupText = (() => {
+  const COLUMNS = [["notes", "NOTES"], ["todo", "TODO"], ["in_progress", "IN PROGRESS"], ["done", "DONE"]];
+  const MARK_NAMES = { "⚫": "black mark", "⭐": "gold star", "🕐": "clock", "🩺": "sick", "🌴": "vacation", "🦒": "giraffe", "🔕": "do not disturb" };
+  const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const pad = (n) => String(n).padStart(2, "0");
+
+  function decode(raw) {
+    const t = String(raw).trim();
+    if (t.startsWith("{") || t.startsWith("[")) return JSON.parse(t);
+    const bin = atob(t);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  const normTag = (t) => (t ? String(t).toUpperCase() : null);
+  const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+  const date = (s) => { const d = s ? new Date(s) : null; return d && !isNaN(d) ? d : null; };
+
+  function parseEntry(e) {
+    const data = decode(e.snapshot);
+    let users, notes, version;
+    if (!Array.isArray(data) && data.version === 2) {
+      version = 2;
+      users = (data.users || []).map((u) => ({
+        id: Number(u.id), name: u.name,
+        marks: (u.marks || []).map((m) => ({ type: m.mark_type, text: m.custom_text || null, left: m.expires_in ?? null })),
+      }));
+      notes = (data.notes || []).map((n) => ({
+        id: Number(n.id), text: n.text ?? "", owner: Number(n.owner_id), state: n.state,
+        pred: num(n.predecessor_id), tag: normTag(n.tag), created: date(n.created),
+      }));
+    } else {
+      version = 1; // V1: a plain array of notes, each with an embedded owner
+      const raw = Array.isArray(data) ? data : data.notes || [];
+      const seen = new Map();
+      raw.forEach((n) => { if (!seen.has(Number(n.owner.id))) seen.set(Number(n.owner.id), { id: Number(n.owner.id), name: n.owner.name, marks: [] }); });
+      users = [...seen.values()];
+      notes = raw.map((n) => ({
+        id: Number(n.id), text: n.text ?? "", owner: Number(n.owner.id), state: n.state,
+        pred: num(n.predecessor_id), tag: normTag(n.tag), created: date(n.created),
+      }));
+    }
+    return { id: e.id, label: e.label || null, at: new Date(e.created_at), version, users, notes };
+  }
+
+  // Same algorithm as web/src/hooks/useNoteSorting.ts: follow predecessor chains, orphans go last.
+  function order(notes) {
+    const next = new Map(), out = [], seen = new Set();
+    notes.forEach((n) => { if (n.pred !== null) next.set(n.pred, n); });
+    notes.filter((n) => n.pred === null).forEach((root) => {
+      let cur = root;
+      while (cur && !seen.has(cur.id)) { out.push(cur); seen.add(cur.id); cur = next.get(cur.id); }
+    });
+    return [...out, ...notes.filter((n) => !seen.has(n.id))];
+  }
+
+  const colLabel = (state) => (COLUMNS.find(([s]) => s === state) || [state, String(state).toUpperCase()])[1];
+
+  function columns(snap, userId) {
+    const mine = snap.notes.filter((n) => n.owner === userId);
+    const extra = [...new Set(mine.map((n) => n.state))].filter((s) => !COLUMNS.some(([c]) => c === s));
+    return [...COLUMNS.map(([s]) => s), ...extra].map((state) => ({ state, label: colLabel(state), notes: order(mine.filter((n) => n.state === state)) }));
+  }
+
+  // People shown for a snapshot: its user list, plus owners of notes who aren't in that list.
+  function people(snap, names) {
+    const list = snap.users.map((u) => u.id);
+    snap.notes.forEach((n) => { if (!list.includes(n.owner)) list.push(n.owner); });
+    return list;
+  }
+
+  function nameBook(snaps) {
+    const m = new Map();
+    snaps.forEach((s) => s.users.forEach((u) => m.set(u.id, u.name)));
+    return (id) => m.get(id) || `Unknown user #${id}`;
+  }
+
+  function dayFmt(snaps) {
+    const years = new Set(snaps.map((s) => s.at.getFullYear()));
+    const multi = years.size > 1;
+    return {
+      long: (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${WD[d.getDay()]}`,
+      short: (d) => (d ? (multi ? `${d.getFullYear()}-` : "") + `${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : "?"),
+    };
+  }
+
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const q = (t) => `"${t === "" ? "(empty note)" : t}"`;
+  const tagged = (n) => (n.tag ? ` [${n.tag}]` : "");
+  const markText = (m) => `${m.type} ${MARK_NAMES[m.type] || "mark"}${m.text ? ` "${m.text}"` : ""}`;
+  const markKey = (m) => `${m.type}|${m.text || ""}`;
+
+  function legend(opts) {
+    const l = [
+      "FUNBAN STANDUP LOG",
+      "Each standup is a snapshot of the team's board, taken during the meeting. Every person has their own notes, sorted into columns.",
+      "- Columns (NOTES, TODO, IN PROGRESS, DONE) are labels the team uses however it likes. Don't assume DONE means finished, or that a note that disappeared was completed: people also clean up, rephrase or drop notes.",
+      "- Order within a column is priority: the first note is the most important.",
+      "- Tags add context: IMPORTANT, DEADLINE, WAITING (blocked on someone else), QUICK (small task).",
+    ];
+    if (opts.marks) l.push("- Marks are personal indicators next to a person's name: 🌴 vacation, 🩺 sick, ⭐ gold star (praise), ⚫ black mark, 🕐 clock, 🔕 do not disturb, 🦒 giraffe. Some expire after a number of standups.");
+    return l.join("\n") + "\n\n";
+  }
+
+  function boardText(snap, ctx, opts) {
+    const lines = [];
+    people(snap).forEach((uid) => {
+      const u = snap.users.find((x) => x.id === uid);
+      lines.push(`### ${ctx.name(uid)}`);
+      if (opts.marks && u && u.marks.length) lines.push(`marks: ${u.marks.map((m) => markText(m) + (m.left != null ? ` (${m.left} standups left)` : "")).join("; ")}`);
+      const cols = columns(snap, uid).filter((c) => c.notes.length);
+      if (!cols.length) lines.push("(empty board)");
+      cols.forEach((c) => {
+        lines.push(`${c.label}:`);
+        c.notes.forEach((n, i) => lines.push(`  ${i + 1}. ${n.text === "" ? "(empty note)" : n.text}${tagged(n)}${opts.ages && n.created ? ` (created ${ctx.day.short(n.created)})` : ""}`));
+      });
+      lines.push("");
+    });
+    return lines.join("\n");
+  }
+
+  function head(snap, ctx, suffix = "") {
+    return `## Standup ${ctx.day.long(snap.at)}${snap.label ? ` "${snap.label}"` : ""}${suffix}\n\n`;
+  }
+
+  function context(snaps) { return { name: nameBook(snaps), day: dayFmt(snaps) }; }
+
+  function renderStandup(entry, opts, allEntries) {
+    const snap = parseEntry(entry);
+    const ctx = context(allEntries ? allEntries.map(parseEntry) : [snap]);
+    return (opts.legend ? legend(opts) : "") + head(snap, ctx) + boardText(snap, ctx, opts);
+  }
+
+  function rangeTitle(snaps, ctx) {
+    return `# Standups ${ctx.day.long(snaps[0].at)} to ${ctx.day.long(snaps[snaps.length - 1].at)} (${snaps.length} standups)\n\n`;
+  }
+
+  function renderFull(entries, opts) {
+    const snaps = entries.map(parseEntry);
+    const ctx = context(snaps);
+    return (opts.legend ? legend(opts) : "") + rangeTitle(snaps, ctx) + snaps.map((s) => head(s, ctx) + boardText(s, ctx, opts)).join("\n");
+  }
+
+  // ---- changes since previous standup ----
+  function diffPerson(prev, curr, uid, ctx, opts) {
+    const P = new Map(prev.notes.map((n) => [n.id, n]));
+    const C = new Map(curr.notes.map((n) => [n.id, n]));
+    const out = [];
+    let unchanged = 0;
+    const removedMine = prev.notes.filter((p) => p.owner === uid && !C.has(p.id));
+
+    columns(curr, uid).forEach((col) => col.notes.forEach((n, idx) => {
+      const p = P.get(n.id);
+      if (!p) {
+        const twin = removedMine.find((r) => r.text === n.text);
+        if (twin) { twin._recreated = true; out.push(`- re-created in ${col.label}: ${q(n.text)}${tagged(n)} (deleted and added again with the same text)`); }
+        else out.push(`- added to ${col.label}: ${q(n.text)}${tagged(n)}`);
+        return;
+      }
+      if (p.owner !== n.owner) { out.push(`- taken over from ${ctx.name(p.owner)} (${col.label}): ${q(n.text)}${tagged(n)}`); return; }
+      const parts = [];
+      if (p.state !== n.state) parts.push(`moved ${colLabel(p.state)} → ${col.label}`);
+      if (p.text !== n.text) parts.push(`edited, was ${q(p.text)}`);
+      if (p.tag !== n.tag) parts.push(p.tag && n.tag ? `tag ${p.tag} → ${n.tag}` : n.tag ? `tagged ${n.tag}` : `tag ${p.tag} removed`);
+      if (opts.priority && idx === 0 && p.state === n.state) {
+        const prevCol = order(prev.notes.filter((m) => m.owner === uid && m.state === p.state));
+        if (prevCol[0] && prevCol[0].id !== n.id && C.get(prevCol[0].id)?.state === n.state && C.get(prevCol[0].id)?.owner === uid)
+          parts.push(`moved to the top of ${col.label}`);
+      }
+      if (parts.length) out.push(`- ${q(n.text)}${tagged(n)}: ${parts.join("; ")}`);
+      else unchanged++;
+    }));
+
+    removedMine.filter((r) => !r._recreated).forEach((r) => {
+      const age = opts.ages && r.created ? `, created ${ctx.day.short(r.created)}` : "";
+      out.push(`- removed from ${colLabel(r.state)}: ${q(r.text)}${tagged(r)}${age}`);
+    });
+    removedMine.forEach((r) => delete r._recreated);
+    prev.notes.filter((p) => p.owner === uid && C.has(p.id) && C.get(p.id).owner !== uid)
+      .forEach((p) => out.push(`- handed over to ${ctx.name(C.get(p.id).owner)}: ${q(p.text)}`));
+
+    if (opts.marks) {
+      const pm = (prev.users.find((u) => u.id === uid) || { marks: [] }).marks;
+      const cm = (curr.users.find((u) => u.id === uid) || { marks: [] }).marks;
+      cm.filter((m) => !pm.some((x) => markKey(x) === markKey(m))).forEach((m) => out.push(`- mark added: ${markText(m)}${m.left != null ? ` (for ${m.left} standups)` : ""}`));
+      pm.filter((m) => !cm.some((x) => markKey(x) === markKey(m))).forEach((m) => out.push(`- mark gone: ${markText(m)}`));
+    }
+    return { lines: out, unchanged };
+  }
+
+  function renderChanges(entries, opts) {
+    const snaps = entries.map(parseEntry);
+    const ctx = context(snaps);
+    let text = (opts.legend ? legend(opts) : "") + rangeTitle(snaps, ctx);
+    text += head(snaps[0], ctx, " (full board, starting point)") + boardText(snaps[0], ctx, opts);
+    for (let i = 1; i < snaps.length; i++) {
+      const prev = snaps[i - 1], curr = snaps[i];
+      text += "\n" + head(curr, ctx, `, changes since ${ctx.day.short(prev.at)}`);
+      const prevIds = people(prev), currIds = people(curr);
+      const quiet = [];
+      [...currIds, ...prevIds.filter((id) => !currIds.includes(id))].forEach((uid) => {
+        const block = [];
+        if (!prevIds.includes(uid)) block.push("- joined the board");
+        if (!currIds.includes(uid)) block.push("- no longer on the board");
+        const d = diffPerson(prev, curr, uid, ctx, opts);
+        block.push(...d.lines);
+        const count = curr.notes.filter((n) => n.owner === uid).length;
+        if (!block.length) {
+          if (opts.quiet) { quiet.push(ctx.name(uid)); return; }
+          text += `### ${ctx.name(uid)}: no changes (${count} notes)\n`;
+          return;
+        }
+        text += `### ${ctx.name(uid)}\n${block.join("\n")}\n${d.unchanged ? `- ${plural(d.unchanged, "other note")} unchanged\n` : ""}`;
+      });
+      if (quiet.length) text += `No changes: ${quiet.join(", ")}\n`;
+    }
+    return text;
+  }
+
+  // ---- one timeline per note ----
+  function renderTimelines(entries, opts) {
+    const snaps = entries.map(parseEntry);
+    const ctx = context(snaps);
+    const last = snaps.length - 1;
+    const notes = new Map(); // id -> [{i, n}]
+    snaps.forEach((s, i) => s.notes.forEach((n) => { if (!notes.has(n.id)) notes.set(n.id, []); notes.get(n.id).push({ i, n }); }));
+
+    const byOwner = new Map();
+    notes.forEach((occ) => {
+      const owner = occ[occ.length - 1].n.owner;
+      if (!byOwner.has(owner)) byOwner.set(owner, []);
+      byOwner.get(owner).push(occ);
+    });
+
+    const order_ = [];
+    snaps.slice().reverse().forEach((s) => people(s).forEach((id) => { if (!order_.includes(id)) order_.push(id); }));
+    let text = (opts.legend ? legend(opts) : "") + rangeTitle(snaps, ctx);
+    text += `Standup dates: ${snaps.map((s) => ctx.day.short(s.at)).join(", ")}\n\n`;
+
+    order_.forEach((uid) => {
+      const list = (byOwner.get(uid) || []).sort((a, b) => a[0].i - b[0].i);
+      const lines = [];
+      if (opts.marks) {
+        const spans = new Map();
+        snaps.forEach((s, i) => (s.users.find((u) => u.id === uid)?.marks || []).forEach((m) => {
+          const k = markKey(m);
+          if (!spans.has(k)) spans.set(k, { m, first: i, lastI: i }); else spans.get(k).lastI = i;
+        }));
+        spans.forEach(({ m, first, lastI }) => lines.push(`marks: ${markText(m)}, ${ctx.day.short(snaps[first].at)} to ${lastI === last ? "now" : ctx.day.short(snaps[lastI].at)}`));
+      }
+      list.forEach((occ) => {
+        const final = occ[occ.length - 1].n;
+        const first = occ[0];
+        const ev = [];
+        const startsBefore = first.i === 0 && first.n.created && opts.ages && ctx.day.short(first.n.created) !== ctx.day.short(snaps[0].at) && first.n.created < snaps[0].at;
+        ev.push(`${ctx.day.short(snaps[first.i].at)} ${first.i === 0 ? "already in" : "added to"} ${colLabel(first.n.state)}${startsBefore ? ` (created ${ctx.day.short(first.n.created)})` : ""}${first.n.tag && first.n.tag !== final.tag ? ` [${first.n.tag}]` : ""}`);
+        for (let k = 1; k < occ.length; k++) {
+          const a = occ[k - 1].n, b = occ[k].n, d = ctx.day.short(snaps[occ[k].i].at);
+          const parts = [];
+          if (a.owner !== b.owner) parts.push(`handed from ${ctx.name(a.owner)} to ${ctx.name(b.owner)}`);
+          if (a.state !== b.state) parts.push(`moved to ${colLabel(b.state)}`);
+          if (a.text !== b.text) parts.push(`edited to ${q(b.text)}`);
+          if (a.tag !== b.tag) parts.push(b.tag ? `tag ${b.tag}` : `tag removed`);
+          if (occ[k].i !== occ[k - 1].i + 1) parts.unshift(`back after a gap`);
+          if (parts.length) ev.push(`${d} ${parts.join(", ")}`);
+        }
+        const lastI = occ[occ.length - 1].i;
+        ev.push(lastI === last ? `still on the board (${colLabel(final.state)})` : `last seen ${ctx.day.short(snaps[lastI].at)}`);
+        const firstText = first.n.text !== final.text ? ` (first written as ${q(first.n.text)})` : "";
+        lines.push(`- ${q(final.text)}${tagged(final)}${firstText}, ${plural(occ.length, "standup")}\n    ${ev.join(" · ")}`);
+      });
+      if (!lines.length) lines.push("(no notes in this period)");
+      text += `## ${ctx.name(uid)}\n${lines.join("\n")}\n\n`;
+    });
+    return text;
+  }
+
+  // ---- cleaned-up JSON: what get_standups(from, to, user?) would return ----
+  // Notes are grouped by person and column, in priority order. Ids stay so the agent can
+  // follow a note across standups. No emails, colours, predecessor ids or timestamps.
+  // The user filter applies per standup ("whose note was it at that standup"), so work
+  // someone held only for a while (a handover) still counts for them.
+  function toJson(entries, opts = {}) {
+    const snaps = entries.map(parseEntry);
+    const ctx = context(snaps);
+    const want = opts.user ? String(opts.user).toLowerCase() : null;
+    const standups = snaps.map((s) => {
+      const ppl = people(s)
+        .filter((uid) => !want || ctx.name(uid).toLowerCase() === want)
+        .map((uid) => {
+          const p = { name: ctx.name(uid) };
+          const u = s.users.find((x) => x.id === uid);
+          if (opts.marks && u && u.marks.length) p.marks = u.marks.map((m) => (m.text ? { mark: m.type, text: m.text } : { mark: m.type }));
+          columns(s, uid).forEach((c) => {
+            if (c.notes.length) p[c.state] = c.notes.map((n) => (n.tag ? { id: n.id, text: n.text, tag: n.tag } : { id: n.id, text: n.text }));
+          });
+          return p;
+        });
+      const d = s.at;
+      const out = { id: s.id, date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` };
+      if (s.label) out.label = s.label;
+      out.people = ppl;
+      return out;
+    });
+    return { standups };
+  }
+
+  // Compact JSON (what the server would send), one standup per line so people can read it too.
+  function renderJson(entries, opts = {}) {
+    const { standups } = toJson(entries, opts);
+    return `{"standups":[\n${standups.map((s) => JSON.stringify(s)).join(",\n")}\n]}`;
+  }
+
+  function names(entries) {
+    const snaps = entries.map(parseEntry);
+    const ctx = context(snaps);
+    const ids = [];
+    snaps.forEach((s) => people(s).forEach((id) => { if (!ids.includes(id)) ids.push(id); }));
+    return ids.map(ctx.name);
+  }
+
+  function summary(entry) {
+    const s = parseEntry(entry);
+    return { id: s.id, label: s.label, at: s.at, version: s.version, notes: s.notes.length };
+  }
+
+  return { renderStandup, renderFull, renderChanges, renderTimelines, toJson, renderJson, names, summary, parseEntry };
+})();
+
+/* =====================================================================
+ * Made-up test data (not part of the module). Builds snapshots the same
+ * way the server's POST /history does, including mark countdowns.
+ * ===================================================================== */
+function b64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function Builder(people, firstSnapId) {
+  let nextId = 101, nextSnap = firstSnapId, today = null;
+  const users = people.map((p) => ({ ...p, marks: [] }));
+  const notes = [], entries = [];
+  const find = (id) => notes.find((n) => n.id === id);
+  const touch = (n) => { n.updated = today + "T09:05:00Z"; };
+  const toEnd = (n) => { notes.splice(notes.indexOf(n), 1); notes.push(n); };
+  const withPreds = () => notes.map((n) => {
+    const col = notes.filter((m) => m.owner_id === n.owner_id && m.state === n.state);
+    const i = col.indexOf(n);
+    return { ...n, predecessor_id: i > 0 ? col[i - 1].id : null };
+  });
+  const countdown = () => users.forEach((u) => { u.marks = u.marks.filter((m) => { if (m.expires_in == null) return true; m.expires_in--; return m.expires_in > 0; }); });
+  return {
+    day(d) { today = d; },
+    add(owner, state, text, tag = null) { const n = { id: nextId++, text, owner_id: owner, state, tag, created: today + "T08:55:00Z", updated: today + "T08:55:00Z" }; notes.push(n); return n.id; },
+    move(id, state) { const n = find(id); n.state = state; toEnd(n); touch(n); },
+    top(id) { const n = find(id); notes.splice(notes.indexOf(n), 1); notes.unshift(n); touch(n); },
+    edit(id, text) { const n = find(id); n.text = text; touch(n); },
+    tag(id, tag) { const n = find(id); n.tag = tag; touch(n); },
+    remove(id) { notes.splice(notes.indexOf(find(id)), 1); },
+    give(id, owner) { const n = find(id); n.owner_id = owner; toEnd(n); touch(n); },
+    mark(uid, type, text, expires) { users.find((u) => u.id === uid).marks.push({ mark_type: type, custom_text: text, expires_in: expires }); },
+    dropUser(uid) { users.splice(users.findIndex((u) => u.id === uid), 1); },
+    snap(label = null, mutate = null) {
+      const data = { version: 2, users: users.map((u) => ({ id: u.id, name: u.name, color: "#888888", email: "", marks: u.marks.map((m) => ({ ...m })) })), notes: withPreds().map((n) => ({ ...n, name: (users.find((u) => u.id === n.owner_id) || {}).name || "", color: "#888888" })) };
+      if (mutate) mutate(data);
+      entries.push({ id: nextSnap++, label, created_at: today + "T09:00:00Z", version: 2, snapshot: b64(JSON.stringify(data)) });
+      countdown();
+    },
+    snapV1(label = null) {
+      const raw = withPreds().map((n) => { const u = users.find((x) => x.id === n.owner_id); return { id: String(n.id), text: n.text, state: n.state, predecessor_id: n.predecessor_id == null ? null : String(n.predecessor_id), owner: { id: String(u.id), name: u.name, color: "#888888" }, updated: n.updated, created: n.created, tag: n.tag }; });
+      entries.push({ id: nextSnap++, label, created_at: today + "T09:00:00Z", version: 1, snapshot: b64(JSON.stringify(raw)) });
+    },
+    entries,
+  };
+}
+
+function monthFixture() {
+  const ALICE = 1, BOB = 2, CHEN = 3, DANA = 4;
+  const b = Builder([{ id: 1, name: "Alice" }, { id: 2, name: "Bob" }, { id: 3, name: "Chen" }, { id: 4, name: "Dana" }], 201);
+
+  b.day("2026-10-28");
+  const deprec = b.add(ALICE, "notes", "Payment provider deprecates v1 API in January");
+  const licence = b.add(CHEN, "notes", "Need vendor answer on backup licensing", "WAITING");
+
+  b.day("2026-11-02");
+  const checkout = b.add(ALICE, "todo", "Migrate checkout to payments v2", "IMPORTANT");
+  const refund = b.add(ALICE, "todo", "Update refund flow");
+  const review = b.add(ALICE, "in_progress", "Review Chen's DB upgrade plan");
+  const crash = b.add(BOB, "in_progress", "Fix crash on Android 15 photo picker", "IMPORTANT");
+  const dark = b.add(BOB, "todo", "Dark mode for settings screen");
+  const rn = b.add(BOB, "todo", "Upgrade React Native to 0.82");
+  const rel = b.add(BOB, "done", "Release 4.12 to stores");
+  const dbplan = b.add(CHEN, "in_progress", "MySQL 8 upgrade plan");
+  const certs = b.add(CHEN, "todo", "Rotate staging certificates", "DEADLINE");
+  const access = b.add(DANA, "notes", "Onboarding: get repo access");
+  b.add(DANA, "notes", "Pair with Bob on mobile build");
+  b.snap("Sprint 23 start");
+
+  b.day("2026-11-04");
+  b.move(review, "done"); b.move(checkout, "in_progress"); b.move(certs, "in_progress");
+  b.move(access, "done"); const typo = b.add(DANA, "todo", "First ticket: typo in onboarding email", "QUICK");
+  b.mark(CHEN, "⭐", "Saved the weekend deploy", 5);
+  b.snap();
+
+  b.day("2026-11-06");
+  b.remove(review); b.move(crash, "done"); b.move(dark, "in_progress");
+  b.move(certs, "done"); b.edit(dbplan, "MySQL 8 upgrade: dry run on staging");
+  b.move(typo, "in_progress");
+  b.snap();
+
+  b.day("2026-11-09");
+  b.remove(rel); b.remove(crash); b.add(BOB, "notes", "Crash rate down to 0.3% after the fix");
+  b.move(typo, "done"); const tests = b.add(DANA, "todo", "Write tests for push notification service");
+  const webhook = b.add(ALICE, "todo", "Payments v2: webhook signature validation", "DEADLINE"); b.top(webhook);
+  b.remove(certs);
+  b.snap();
+
+  b.day("2026-11-11");
+  b.edit(checkout, "Migrate checkout to payments v2 (blocked: sandbox keys)"); b.tag(checkout, "WAITING");
+  b.move(dbplan, "done"); const cutover = b.add(CHEN, "in_progress", "MySQL 8 upgrade: production cutover", "DEADLINE");
+  b.remove(typo); b.move(tests, "in_progress");
+  b.snap();
+
+  b.day("2026-11-13");
+  b.move(dark, "done"); b.mark(BOB, "🌴", "back 11-23", 3); b.give(rn, DANA);
+  b.snap("Before Bob's vacation");
+
+  b.day("2026-11-16");
+  b.move(rn, "in_progress"); b.move(tests, "done");
+  b.edit(checkout, "Migrate checkout to payments v2"); b.tag(checkout, "IMPORTANT");
+  b.snap();
+
+  b.day("2026-11-18");
+  b.move(checkout, "done"); b.move(webhook, "in_progress"); b.move(refund, "in_progress"); b.top(webhook);
+  b.move(cutover, "done"); b.remove(tests);
+  const rnBlocked = b.add(DANA, "notes", "RN 0.82: blocked on a native camera module", "WAITING");
+  b.snap();
+
+  b.day("2026-11-20");
+  b.add(CHEN, "todo", "Post-upgrade: tune slow queries"); b.remove(rnBlocked); b.move(webhook, "done");
+  b.snap();
+
+  b.day("2026-11-23");
+  b.add(BOB, "todo", "Pick up push notification bugs"); b.give(rn, BOB);
+  b.remove(checkout); b.remove(webhook); b.add(ALICE, "notes", "Payments v2 live for 10% of traffic");
+  b.snap();
+
+  b.day("2026-11-25");
+  b.move(rn, "done"); b.move(refund, "done");
+  b.snap();
+
+  b.day("2026-11-27");
+  const ramp = b.add(ALICE, "todo", "Payments v2: ramp to 100%", "IMPORTANT"); b.top(ramp);
+  b.snap("Sprint 23 end");
+  return b.entries;
+}
+
+function edgeFixture() {
+  const b = Builder([{ id: 1, name: "Alice" }, { id: 2, name: "Bob" }, { id: 5, name: "Eve" }], 11);
+  b.day("2024-06-03");
+  b.add(1, "in_progress", "Set up CI", "IMPORTANT");
+  const readme = b.add(1, "todo", "Write README");
+  const logging = b.add(1, "todo", "Choose logging library");
+  const laptop = b.add(2, "notes", "Laptop arrives Friday");
+  const design = b.add(5, "todo", "Design review");
+  b.snapV1("Old format (V1)");
+
+  b.day("2024-06-05");
+  b.remove(readme); b.add(1, "todo", "Write README");
+  b.top(logging); b.give(design, 2); b.edit(laptop, "");
+  b.snap("Broken order, handover, re-created note", (data) => {
+    const second = data.notes.filter((n) => n.owner_id === 1 && n.state === "todo")[1];
+    if (second) second.predecessor_id = 9999;
+    data.notes.push({ id: 900, text: "Code review for Bob", owner_id: 1, state: "review", predecessor_id: null, tag: null, created: "2024-06-05T08:00:00Z", updated: "2024-06-05T08:00:00Z" });
+  });
+
+  b.day("2024-06-07");
+  b.dropUser(5);
+  b.snap("Eve left; note from a deleted user", (data) => {
+    data.notes.push({ id: 901, text: "Hand over Figma files", owner_id: 6, state: "todo", predecessor_id: null, tag: "DEADLINE", created: "2024-06-07T08:00:00Z", updated: "2024-06-07T08:00:00Z" });
+  });
+  return b.entries;
+}
+
+/* =====================================================================
+ * Page shell (throwaway)
+ * ===================================================================== */
+const SCENARIOS = [
+  {
+    key: "one", title: "1 · One standup", data: monthFixture, fmt: "standup", pick: "last",
+    opts: { legend: true, marks: true, ages: false, priority: true, quiet: true },
+    text: "<p>The last standup of a made-up month with four people, rendered as text. This is what a <code>get_standup</code> tool would return.</p><p class='watch'>Things to check: <b>can you tell who is working on what</b> without seeing the board? Turn on <i>When each note was created</i> and check whether the dates help or just add clutter.</p>",
+  },
+  {
+    key: "full", title: "2 · Month, full boards", data: monthFixture, fmt: "full",
+    opts: { legend: true, marks: true, ages: false, priority: true, quiet: true },
+    text: "<p>The simplest approach: print the whole board for each of the 12 standups in November. This is the baseline for the size table below.</p><p class='watch'>Things to check: how much of it repeats. For example, <b>Chen's “Need vendor answer on backup licensing”</b> is printed 12 times. An agent has to compare boards to notice that it was stuck all month.</p>",
+  },
+  {
+    key: "changes", title: "3 · Month, changes", data: monthFixture, fmt: "changes",
+    opts: { legend: true, marks: true, ages: true, priority: true, quiet: true },
+    text: "<p>The first standup in full, then only what changed at each standup. It reads like meeting minutes.</p><p class='watch'>Things to check: <b>11-13</b> (Bob goes on vacation and hands the React Native upgrade to Dana), <b>11-11 → 11-16</b> (Alice's checkout is blocked and then unblocked), and <b>11-23</b> (the upgrade goes back to Bob). Notes that stay the same all month don't show up at all after the first standup. That makes the text shorter, but the agent can miss that something was stuck.</p>",
+  },
+  {
+    key: "timelines", title: "4 · Month, timelines", data: monthFixture, fmt: "timelines",
+    opts: { legend: true, marks: true, ages: true, priority: true, quiet: true },
+    text: "<p>Grouped by person, with one line per note covering its whole history in the period. This is probably the closest to how a monthly report is written.</p><p class='watch'>Things to check: <b>“Need vendor answer on backup licensing”, 12 standups, still WAITING</b> is now a single line, so a stuck item is obvious. On the other hand, it's harder to see what happened in a particular week.</p>",
+  },
+  {
+    key: "json", title: "★ Cleaned-up JSON", data: monthFixture, fmt: "json", who: "Dana",
+    opts: { legend: false, marks: false, ages: false, priority: false, quiet: false },
+    text: "<p><b>The chosen format.</b> It's what <code>get_standups(from, to, user?)</code> would return: decoded, grouped by person and column, in priority order, with no emails, colours or <code>predecessor_id</code>. Note ids stay so the agent can follow a note from one standup to the next.</p><p class='watch'>Things to check: it's filtered to <b>Dana</b>, the case of “What did I do last month”. The React Native upgrade appears in her standups from 11-13 to 11-20, while she had it, and not after it went back to Bob. Set <i>Person</i> to Everyone and compare the size with the other formats.</p>",
+  },
+  {
+    key: "edge", title: "5 · Edge cases", data: edgeFixture, fmt: "changes",
+    opts: { legend: false, marks: true, ages: false, priority: true, quiet: false },
+    text: "<p>Three made-up standups that cover the awkward cases: an <b>old V1 snapshot</b> followed by V2 ones, a <b>broken priority chain</b> (a predecessor that doesn't exist), a column name the renderer doesn't know (<code>review</code>), a note <b>deleted and added again</b> with the same text, a <b>handover</b>, a note emptied to blank text, a person <b>removed from the team</b>, and a note owned by a user who no longer exists.</p><p class='watch'>Things to check: switch between all four formats. Does every case read sensibly, or does any of them say something misleading?</p>",
+  },
+  {
+    key: "paste", title: "6 · Your data", data: null, fmt: "json",
+    opts: { legend: true, marks: false, ages: true, priority: true, quiet: true },
+    text: "<p>Paste the JSON response of <code>GET /history</code> (an array of <code>{ id, label, created_at, version, snapshot }</code>). In Funban, open the History page with DevTools → Network, find the <code>history</code> request and copy its response. A single entry works too. It stays in this tab.</p><textarea id='paste' placeholder='[{\"id\": 1, \"label\": null, \"created_at\": \"…\", \"version\": 2, \"snapshot\": \"eyJ2ZXJza…\"}, …]'></textarea><div class='row' style='margin-top:8px'><button class='btn primary' id='load'>Load</button><span class='watch'>Marks are off by default here because they're personal. Turn them on if you want them in the output.</span></div><div class='err' id='err'></div>",
+  },
+];
+
+const $ = (id) => document.getElementById(id);
+let entries = [];
+let pasted = [];
+let current = SCENARIOS[0];
+
+function setScenario(s) {
+  current = s;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.key === s.key));
+  $("scenario").innerHTML = s.text;
+  entries = s.data ? s.data() : pasted;
+  document.querySelector(`input[name=fmt][value=${s.fmt}]`).checked = true;
+  $("optLegend").checked = s.opts.legend; $("optMarks").checked = s.opts.marks; $("optAges").checked = s.opts.ages;
+  $("optPriority").checked = s.opts.priority; $("optQuiet").checked = s.opts.quiet;
+  if (s.key === "paste") $("load").onclick = loadPaste;
+  fillSelects(s.pick === "last");
+  $("who").value = s.who || "";
+  render();
+}
+
+function loadPaste() {
+  $("err").textContent = "";
+  try {
+    let data = JSON.parse($("paste").value);
+    if (!Array.isArray(data)) data = [data];
+    data.forEach((e) => StandupText.parseEntry(e)); // validate
+    pasted = data.slice().sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    entries = pasted;
+    fillSelects(true);
+    render();
+  } catch (e) { $("err").textContent = "Couldn't read that: " + e.message; }
+}
+
+function fillSelects(pickLast) {
+  const opts = entries.map((e, i) => {
+    const s = StandupText.summary(e);
+    const d = s.at.toISOString().slice(0, 10);
+    return `<option value="${i}">${d}${s.label ? " · " + s.label.replace(/</g, "&lt;") : ""} (V${s.version}, ${s.notes} notes)</option>`;
+  }).join("");
+  ["oneSnap", "from", "to"].forEach((id) => { $(id).innerHTML = opts; });
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  $("who").innerHTML = `<option value="">Everyone</option>` + (entries.length ? StandupText.names(entries) : []).map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  if (entries.length) {
+    $("from").value = 0; $("to").value = entries.length - 1;
+    $("oneSnap").value = pickLast ? entries.length - 1 : 0;
+  }
+}
+
+function options() {
+  return { legend: $("optLegend").checked, marks: $("optMarks").checked, ages: $("optAges").checked, priority: $("optPriority").checked, quiet: $("optQuiet").checked };
+}
+
+function rangeEntries() {
+  let a = Number($("from").value), b = Number($("to").value);
+  if (a > b) [a, b] = [b, a];
+  return entries.slice(a, b + 1);
+}
+
+const tokens = (t) => Math.round(t.length / 4);
+
+function render() {
+  if (!entries.length) { $("out").textContent = "No data loaded yet."; $("stats").textContent = ""; $("sizes").innerHTML = ""; return; }
+  const fmt = document.querySelector("input[name=fmt]:checked").value;
+  const o = options();
+  const range = rangeEntries();
+  let text;
+  try {
+    if (fmt === "standup") text = StandupText.renderStandup(entries[Number($("oneSnap").value)], o, entries);
+    else if (fmt === "full") text = StandupText.renderFull(range, o);
+    else if (fmt === "changes") text = StandupText.renderChanges(range, o);
+    else if (fmt === "json") text = StandupText.renderJson(range, { user: $("who").value || null, marks: o.marks });
+    else text = StandupText.renderTimelines(range, o);
+  } catch (e) { text = "Rendering failed: " + e.message; }
+  $("out").textContent = text;
+  $("stats").innerHTML = `<b>${tokens(text).toLocaleString()}</b> ≈ tokens · ${text.length.toLocaleString()} characters · ${text.split("\n").length} lines`;
+
+  const sizes = [
+    ["Full board at every standup", StandupText.renderFull(range, o)],
+    ["Changes since the previous standup", StandupText.renderChanges(range, o)],
+    ["Timeline per note", StandupText.renderTimelines(range, o)],
+    ["Cleaned-up JSON, everyone", StandupText.renderJson(range, { marks: o.marks })],
+    ...($("who").value ? [[`Cleaned-up JSON, ${$("who").value} only`, StandupText.renderJson(range, { user: $("who").value, marks: o.marks })]] : []),
+  ].map(([k, t]) => [k, tokens(t)]);
+  const max = Math.max(...sizes.map((s) => s[1]));
+  $("sizes").innerHTML = `<tr><td colspan="3" class="watch">${range.length} standups</td></tr>` + sizes.map(([k, v]) => `<tr><td>${k}</td><td style="text-align:right"><b>${v.toLocaleString()}</b></td><td style="width:260px"><div class="bar" style="width:${Math.max(2, (v / max) * 100)}%"></div></td></tr>`).join("");
+}
+
+$("tabs").innerHTML = SCENARIOS.map((s) => `<button data-key="${s.key}">${s.title}</button>`).join("");
+$("tabs").addEventListener("click", (e) => { const s = SCENARIOS.find((x) => x.key === e.target.dataset.key); if (s) setScenario(s); });
+document.querySelectorAll(".controls input, .controls select").forEach((el) => el.addEventListener("change", render));
+$("copy").onclick = () => { navigator.clipboard.writeText($("out").textContent); $("copy").textContent = "Copied"; setTimeout(() => ($("copy").textContent = "Copy text"), 1200); };
+setScenario(SCENARIOS[0]);
+</script>
+</body>
+</html>
